@@ -13,6 +13,7 @@
     "eval": "turbo eval",
     "db:migrate": "pnpm --filter @docchat/db db:migrate"
   },
+  "packageManager": "pnpm@12.28.0",
   "devDependencies": {
     "@types/node": "^26.6.11",
     "turbo": "^2",

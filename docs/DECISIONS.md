@@ -51,3 +51,13 @@ Format: Decision / Alternatives / Why.
 **Alternatives:** Manual testing; a large generic benchmark; no formal evaluation.
 
 **Why:** Without numbers, "accurate" and "private" are adjectives. The eval turns every claim into a result a reviewer can rerun. It also calibrates the relevance-gate threshold rather than guessing a constant.
+
+---
+
+## 6. Next.js proxy rewrite for same-origin cookies
+
+**Decision:** Next.js rewrites `/api/*` to the Express server so the browser talks to one origin and session cookies work with SameSite=Lax.
+
+**Alternatives:** Custom domain with shared registrable domain (e.g. docs.example.com + api.docs.example.com); CORS with credentials and cross-site cookies.
+
+**Why:** Cross-site cookies between `*.vercel.app` and `*.railway.app` fail silently. The proxy keeps deployment simple during the 48-hour window. Upgrade to a custom domain for production.
