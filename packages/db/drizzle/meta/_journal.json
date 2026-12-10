@@ -1,0 +1,20 @@
+{
+  "version": "7",
+  "dialect": "postgresql",
+  "entries": [
+    {
+      "idx": 0,
+      "version": "7",
+      "when": 1796899598029,
+      "tag": "0000_watery_aqueduct",
+      "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1796899598030,
+      "tag": "0001_rls_and_indexes",
+      "breakpoints": false
+    }
+  ]
+}
