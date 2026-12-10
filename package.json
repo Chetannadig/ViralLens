@@ -1,0 +1,20 @@
+{
+  "name": "docchat",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "turbo dev",
+    "build": "turbo build",
+    "lint": "turbo lint",
+    "typecheck": "turbo typecheck",
+    "test": "turbo test",
+    "test:integration": "turbo test:integration",
+    "e2e": "turbo e2e",
+    "eval": "turbo eval",
+    "db:migrate": "pnpm --filter @docchat/db db:migrate"
+  },
+  "devDependencies": {
+    "turbo": "^2",
+    "typescript": "^5"
+  }
+}
