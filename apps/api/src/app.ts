@@ -1,0 +1,51 @@
+import express from "express";
+import helmet from "helmet";
+import cors from "cors";
+import { auth, toNodeHandler } from "@docchat/auth";
+import { requireUser } from "./middleware/require-user.js";
+import { logger } from "./logger.js";
+
+export const app: ReturnType<typeof express> = express();
+
+// Security headers
+app.use(helmet());
+
+// CORS
+const allowedOrigins = (process.env.WEB_ORIGIN ?? "http://localhost:3000").split(",");
+app.use(
+  cors({
+    origin: allowedOrigins,
+    credentials: true,
+  }),
+);
+
+// Better Auth handler MUST be mounted before express.json()
+// so it can read the raw body for certain auth operations.
+app.all("/api/auth/*splat", toNodeHandler(auth));
+
+// JSON body parsing for all other routes
+app.use(express.json());
+
+// Health check (no auth required)
+app.get("/health", (_req, res) => {
+  res.json({ status: "ok" });
+});
+
+// Protected: get current user
+app.get("/api/me", requireUser, (req, res) => {
+  res.json({ userId: req.userId, email: req.userEmail });
+});
+
+// Request logging (content-free: IDs, timings, no body text)
+app.use((req, res, next) => {
+  const start = Date.now();
+  res.on("finish", () => {
+    logger.info({
+      method: req.method,
+      path: req.path,
+      status: res.statusCode,
+      ms: Date.now() - start,
+    });
+  });
+  next();
+});
