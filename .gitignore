@@ -1,0 +1,21 @@
+# Dependencies
+node_modules
+
+# Environment
+.env
+.env.*
+!.env.example
+
+# Build output
+dist
+.next
+
+# Test and coverage
+coverage
+playwright-report
+
+# Turborepo
+.turbo
+
+# Logs
+*.log
