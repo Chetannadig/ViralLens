@@ -8,7 +8,11 @@ import {
   upsertSummary,
 } from "@docchat/db";
 import { embed, generate } from "@docchat/llm";
+import { chunk } from "@docchat/rag";
 import { SUMMARIZE_DOCUMENT_V1 } from "@docchat/prompts";
+import { validateFile } from "./validate.js";
+import { parsePdf } from "./parse-pdf.js";
+import { parseDocx } from "./parse-docx.js";
 
 const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
@@ -21,152 +25,64 @@ interface IngestJobData {
   userId: string;
 }
 
-/** Simple token count heuristic: words / 0.75 */
-function estimateTokens(text: string): number {
-  return Math.ceil(text.split(/\s+/).length / 0.75);
+/** Progress helper — updates the version row so the UI can poll. */
+async function progress(
+  userId: string,
+  versionId: string,
+  status: "parsing" | "indexing",
+  message: string,
+  pageCount?: number,
+) {
+  await updateVersionStatus(userId, versionId, {
+    status,
+    progress: message,
+    ...(pageCount !== undefined ? { pageCount } : {}),
+  });
 }
 
-/** Extract text from file based on MIME type */
-async function extractText(
+/**
+ * Parse a file to markdown based on its MIME type.
+ * Returns the markdown text and final page count.
+ */
+async function parseFile(
   filePath: string,
   mimeType: string,
-): Promise<{ text: string; pageCount: number }> {
-  const buffer = await readFile(filePath);
-
-  if (mimeType === "text/plain" || mimeType === "text/markdown") {
-    const text = buffer.toString("utf-8");
-    // Estimate pages: ~3000 chars per page
-    const pageCount = Math.max(1, Math.ceil(text.length / 3000));
-    return { text, pageCount };
-  }
-
+  userId: string,
+  onProgress: (msg: string) => Promise<void>,
+): Promise<{ markdown: string; pageCount: number }> {
   if (mimeType === "application/pdf") {
-    // For PDF: try to extract text. In production, would use pdf-lib + LLM.
-    // For now, attempt basic text extraction or treat as placeholder
-    const text = buffer.toString("utf-8").replace(/[^\x20-\x7E\n\r\t]/g, " ");
-    if (text.trim().length < 50) {
-      return {
-        text: "[PDF content - requires Anthropic API for full extraction. Upload a .txt or .md file for immediate processing.]",
-        pageCount: 1,
-      };
-    }
-    const pageCount = Math.max(1, Math.ceil(text.length / 3000));
-    return { text, pageCount };
+    return parsePdf(filePath, userId, onProgress);
   }
 
   if (
     mimeType ===
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
-    // For DOCX: would use mammoth in production
-    return {
-      text: "[DOCX content - requires mammoth library for extraction. Upload a .txt or .md file for immediate processing.]",
-      pageCount: 1,
-    };
+    await onProgress("Parsing DOCX...");
+    return parseDocx(filePath);
+  }
+
+  if (mimeType === "text/plain" || mimeType === "text/markdown") {
+    await onProgress("Reading text file...");
+    const buf = await readFile(filePath);
+    const text = buf.toString("utf-8");
+    const pageCount = Math.max(1, Math.ceil(text.length / 3000));
+    // Wrap with page markers
+    const markdown = `<page 1>\n${text}`;
+    return { markdown, pageCount };
   }
 
   throw new Error(`Unsupported MIME type: ${mimeType}`);
 }
 
-/** Structure-based chunking */
-function chunkText(
-  text: string,
-  maxTokens = 500,
-): Array<{
-  content: string;
-  pageStart: number;
-  pageEnd: number;
-  sectionPath: string;
-  kind: "text" | "table";
-  tokenCount: number;
-}> {
-  const lines = text.split("\n");
-  const chunks: Array<{
-    content: string;
-    pageStart: number;
-    pageEnd: number;
-    sectionPath: string;
-    kind: "text" | "table";
-    tokenCount: number;
-  }> = [];
-
-  let currentChunk = "";
-  let currentSection = "Document";
-  const sectionStack: string[] = [];
-  let currentPage = 1;
-  let chunkStartPage = 1;
-
-  function flushChunk() {
-    const trimmed = currentChunk.trim();
-    if (!trimmed) return;
-    const isTable =
-      trimmed.includes("|") &&
-      trimmed.split("\n").filter((l) => l.includes("|")).length > 2;
-    chunks.push({
-      content: trimmed,
-      pageStart: chunkStartPage,
-      pageEnd: currentPage,
-      sectionPath: sectionStack.length > 0 ? sectionStack.join(" > ") : currentSection,
-      kind: isTable ? "table" : "text",
-      tokenCount: estimateTokens(trimmed),
-    });
-    currentChunk = "";
-    chunkStartPage = currentPage;
-  }
-
-  for (const line of lines) {
-    // Track page markers
-    const pageMatch = /^<page\s+(\d+)>/.exec(line);
-    if (pageMatch) {
-      currentPage = parseInt(pageMatch[1]!, 10);
-      continue;
-    }
-
-    // Track headings
-    const headingMatch = /^(#{1,6})\s+(.+)$/.exec(line);
-    if (headingMatch) {
-      flushChunk();
-      const level = headingMatch[1]!.length;
-      const title = headingMatch[2]!.trim();
-      // Adjust section stack
-      while (sectionStack.length >= level) sectionStack.pop();
-      sectionStack.push(title);
-      currentSection = title;
-    }
-
-    currentChunk += line + "\n";
-
-    // Check if chunk is getting too large
-    if (estimateTokens(currentChunk) >= maxTokens) {
-      flushChunk();
-    }
-  }
-
-  flushChunk();
-
-  // If no chunks were created, create one from the whole text
-  if (chunks.length === 0 && text.trim()) {
-    chunks.push({
-      content: text.trim(),
-      pageStart: 1,
-      pageEnd: 1,
-      sectionPath: "Document",
-      kind: "text",
-      tokenCount: estimateTokens(text),
-    });
-  }
-
-  return chunks;
-}
-
-/** Summarize document using LLM (graceful degradation) */
+/** Summarize document using LLM (graceful degradation). */
 async function summarizeDocument(
   text: string,
   userId: string,
-): Promise<{ summary: string; topics: string[]; suggestedQuestions: string[] } | null> {
+): Promise<{ summary: string; topics: string[]; suggestedQuestions: string[] }> {
   try {
-    // Take first ~2000 chars for summary
-    const excerpt = text.slice(0, 2000);
+    // Take first ~4000 chars for summary
+    const excerpt = text.slice(0, 4000);
     const result = await generate(
       "summarize_document",
       {
@@ -185,7 +101,7 @@ async function summarizeDocument(
       suggestedQuestions: parsed.suggested_questions ?? [],
     };
   } catch {
-    // Graceful degradation: generate a basic summary
+    // Graceful degradation
     const wordCount = text.split(/\s+/).length;
     return {
       summary: `Document with approximately ${wordCount} words.`,
@@ -207,41 +123,51 @@ export async function handleIngestVersion(data: IngestJobData) {
       return;
     }
 
-    // 2. Update progress
+    // 2. Validate file
+    await progress(userId, versionId, "parsing", "Validating file...");
+
+    const validation = await validateFile(version.storageKey, version.mimeType);
+    if (!validation.valid) {
+      logger.warn({ versionId, error: validation.error }, "Validation failed");
+      await updateVersionStatus(userId, versionId, {
+        status: "failed",
+        error: validation.error,
+      });
+      return;
+    }
+
+    // Store SHA-256
     await updateVersionStatus(userId, versionId, {
       status: "parsing",
-      progress: "Extracting text...",
+      progress: "File validated",
+      sha256: validation.sha256,
+      pageCount: validation.pageCount || undefined,
     });
 
-    // 3. Extract text
-    const { text, pageCount } = await extractText(
+    // 3. Parse to markdown
+    const { markdown, pageCount } = await parseFile(
       version.storageKey,
       version.mimeType,
+      userId,
+      async (msg) => progress(userId, versionId, "parsing", msg),
     );
 
-    await updateVersionStatus(userId, versionId, {
-      status: "parsing",
-      progress: `Extracted ${pageCount} pages`,
-      pageCount,
-    });
+    await progress(userId, versionId, "parsing", `Parsed ${pageCount} pages`, pageCount);
+    logger.info({ versionId, pageCount, markdownLen: markdown.length }, "Parsing complete");
 
-    // 4. Chunk
-    await updateVersionStatus(userId, versionId, {
-      status: "indexing",
-      progress: "Chunking text...",
-    });
+    // 4. Chunk using the packages/rag chunker
+    await progress(userId, versionId, "indexing", "Chunking text...");
 
-    const textChunks = chunkText(text);
-    logger.info(
-      { versionId, chunkCount: textChunks.length },
-      "Chunking complete",
-    );
+    const textChunks = chunk(markdown);
+    logger.info({ versionId, chunkCount: textChunks.length }, "Chunking complete");
 
     // 5. Generate embeddings (graceful degradation)
-    await updateVersionStatus(userId, versionId, {
-      status: "indexing",
-      progress: `Embedding ${textChunks.length} chunks...`,
-    });
+    await progress(
+      userId,
+      versionId,
+      "indexing",
+      `Embedding ${textChunks.length} chunks...`,
+    );
 
     const chunkTexts = textChunks.map((c) => c.content);
     let embeddings: number[][] = [];
@@ -253,10 +179,7 @@ export async function handleIngestVersion(data: IngestJobData) {
     }
 
     // 6. Insert chunks
-    await updateVersionStatus(userId, versionId, {
-      status: "indexing",
-      progress: "Storing chunks...",
-    });
+    await progress(userId, versionId, "indexing", "Storing chunks...");
 
     const chunkRows = textChunks.map((c, i) => ({
       versionId,
@@ -268,27 +191,26 @@ export async function handleIngestVersion(data: IngestJobData) {
       kind: c.kind,
       content: c.content,
       tokenCount: c.tokenCount,
-      embedding: embeddings[i] && embeddings[i].length > 0 ? embeddings[i] : undefined,
+      embedding:
+        embeddings[i] && embeddings[i].length > 0 ? embeddings[i] : undefined,
     }));
 
     await insertChunks(userId, chunkRows);
 
     // 7. Summarize
-    await updateVersionStatus(userId, versionId, {
-      status: "indexing",
-      progress: "Generating summary...",
-    });
+    await progress(userId, versionId, "indexing", "Generating summary...");
 
-    const summaryResult = await summarizeDocument(text, userId);
-    if (summaryResult) {
-      await upsertSummary(userId, versionId, summaryResult);
-    }
+    const summaryResult = await summarizeDocument(markdown, userId);
+    await upsertSummary(userId, versionId, summaryResult);
 
-    // 8. Activate version (makes chunks searchable, sets document active version)
+    // 8. Activate version atomically
+    // (sets new chunks searchable, points document to new version,
+    //  supersedes old version, deletes old chunks)
+    await progress(userId, versionId, "indexing", "Activating...");
     await activateVersion(userId, versionId, documentId);
 
     logger.info(
-      { versionId, documentId, chunkCount: textChunks.length },
+      { versionId, documentId, chunkCount: textChunks.length, pageCount },
       "Ingestion complete",
     );
   } catch (err) {
