@@ -56,24 +56,7 @@ export default function DashboardPage() {
     }
   }, [isPending, session, router]);
 
-  // Create conversation on first message if none active
-  const handleSend = useCallback(
-    async (content: string) => {
-      let convId = activeConvId;
-      if (!convId) {
-        const scope =
-          selectedDocIds.size > 0 ? Array.from(selectedDocIds) : undefined;
-        const conv = await createConv(scope);
-        convId = conv.id;
-        setActiveConvId(conv.id);
-      }
-      // We need to send the message after setting the conversation
-      // The useMessages hook will pick up the new convId
-    },
-    [activeConvId, selectedDocIds, createConv],
-  );
-
-  // Better approach: handle new chat creation + send in sequence
+  // Handle sending: create conversation if needed, then send message
   const handleSendMessage = useCallback(
     async (content: string) => {
       if (activeConvId) {

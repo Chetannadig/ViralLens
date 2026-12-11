@@ -7,11 +7,15 @@
     ".": "./src/index.ts"
   },
   "scripts": {
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "vitest run"
   },
   "dependencies": {
     "@docchat/db": "workspace:*",
     "@docchat/llm": "workspace:*",
     "drizzle-orm": "^0.45.4"
+  },
+  "devDependencies": {
+    "vitest": "^5.1.2"
   }
 }
