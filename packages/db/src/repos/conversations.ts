@@ -49,6 +49,26 @@ export async function getConversation(
   });
 }
 
+export async function updateConversationScope(
+  userId: string,
+  conversationId: string,
+  scope: string[] | null,
+) {
+  return withUserTx(db, userId, async (tx) => {
+    const rows = await tx
+      .update(conversations)
+      .set({ scope })
+      .where(
+        and(
+          eq(conversations.id, conversationId),
+          eq(conversations.ownerId, userId),
+        ),
+      )
+      .returning();
+    return rows[0] ?? null;
+  });
+}
+
 export async function deleteConversation(
   userId: string,
   conversationId: string,

@@ -7,12 +7,15 @@ import {
   conversations,
   messages,
   citations,
+  documents,
   withUserTx,
   searchChunks,
+  updateConversationScope,
+  getSummary,
 } from "@docchat/db";
 import { generate, embed, rerank } from "@docchat/llm";
 import { ANSWER_V1, REWRITE_QUERY_V1 } from "@docchat/prompts";
-import { eq, desc, asc } from "drizzle-orm";
+import { eq, desc, asc, inArray } from "drizzle-orm";
 
 export const conversationsRouter: ReturnType<typeof Router> = Router();
 
@@ -87,6 +90,34 @@ conversationsRouter.get("/:id", requireUser, async (req, res) => {
   }
 });
 
+// Update conversation scope
+const updateScopeSchema = z.object({
+  scope: z.array(z.string().uuid()).nullable(),
+});
+
+conversationsRouter.patch("/:id/scope", requireUser, async (req, res) => {
+  const parsed = updateScopeSchema.safeParse(req.body);
+  if (!parsed.success) {
+    res.status(400).json({ error: parsed.error.flatten() });
+    return;
+  }
+  try {
+    const updated = await updateConversationScope(
+      req.userId!,
+      String(req.params.id),
+      parsed.data.scope,
+    );
+    if (!updated) {
+      res.status(404).json({ error: "Not found" });
+      return;
+    }
+    res.json(updated);
+  } catch (err) {
+    logger.error({ err, userId: req.userId }, "Failed to update scope");
+    res.status(500).json({ error: "Failed to update scope" });
+  }
+});
+
 // Get messages for a conversation
 conversationsRouter.get("/:id/messages", requireUser, async (req, res) => {
   try {
@@ -140,7 +171,7 @@ async function rewriteQuery(
   question: string,
   recentMessages: Array<{ role: string; content: string }>,
   userId: string,
-): Promise<{ query: string; needsRetrieval: boolean }> {
+): Promise<{ query: string; needsRetrieval: boolean; isSummary: boolean }> {
   try {
     const context = recentMessages
       .slice(-6)
@@ -167,9 +198,10 @@ async function rewriteQuery(
     return {
       query: parsed.query ?? question,
       needsRetrieval: parsed.needs_retrieval !== false,
+      isSummary: parsed.is_summary === true,
     };
   } catch {
-    return { query: question, needsRetrieval: true };
+    return { query: question, needsRetrieval: true, isSummary: false };
   }
 }
 
@@ -322,7 +354,7 @@ conversationsRouter.post("/:id/messages", requireUser, async (req, res) => {
 
     // RAG pipeline
     // 1. Rewrite query
-    const { query, needsRetrieval } = await rewriteQuery(
+    const { query, needsRetrieval, isSummary } = await rewriteQuery(
       parsed.data.content,
       recentMsgs.reverse(),
       req.userId!,
@@ -346,6 +378,10 @@ conversationsRouter.post("/:id/messages", requireUser, async (req, res) => {
       answerState = "answered";
       model = "none";
     } else {
+      // For summary queries, use wider retrieval to cover more of the document(s)
+      const searchLimit = isSummary ? 80 : 40;
+      const topK = isSummary ? 15 : 8;
+
       // 2. Embed query
       let queryEmbedding: number[] = [];
       try {
@@ -372,14 +408,48 @@ conversationsRouter.post("/:id/messages", requireUser, async (req, res) => {
           embedding: queryEmbedding.length > 0 ? queryEmbedding : undefined,
           queryText: query,
           scope: conv.scope ?? undefined,
-          limit: 40,
+          limit: searchLimit,
         });
       } catch (err) {
         logger.warn({ err }, "Search failed");
       }
 
-      // 4. Rerank (take top 8)
-      if (retrievedChunks.length > 8) {
+      // 2b. For summary queries, prepend stored document summaries as context
+      if (isSummary) {
+        try {
+          const scopeDocIds = conv.scope ?? [];
+          // Fetch scoped documents (or all if no scope)
+          const docRows = await withUserTx(db, req.userId!, async (tx) => {
+            if (scopeDocIds.length > 0) {
+              return tx.select().from(documents).where(inArray(documents.id, scopeDocIds));
+            }
+            return tx.select().from(documents);
+          });
+
+          for (const doc of docRows) {
+            if (!doc.activeVersionId) continue;
+            const summary = await getSummary(req.userId!, doc.activeVersionId);
+            if (summary?.summary) {
+              // Prepend summary as a high-priority synthetic chunk
+              retrievedChunks.unshift({
+                id: `summary-${doc.id}`,
+                versionId: doc.activeVersionId,
+                documentId: doc.id,
+                pageStart: 0,
+                content: `[Document summary: "${doc.title}"]\n${summary.summary}${
+                  summary.topics.length > 0 ? `\nTopics: ${summary.topics.join(", ")}` : ""
+                }`,
+                score: 999,
+              });
+            }
+          }
+        } catch (err) {
+          logger.warn({ err }, "Failed to fetch document summaries");
+        }
+      }
+
+      // 4. Rerank (take top K)
+      if (retrievedChunks.length > topK) {
         try {
           const reranked = await rerank(
             query,
@@ -388,11 +458,11 @@ conversationsRouter.post("/:id/messages", requireUser, async (req, res) => {
           );
           const topIndices = reranked
             .sort((a, b) => b.relevanceScore - a.relevanceScore)
-            .slice(0, 8)
+            .slice(0, topK)
             .map((r) => r.index);
           retrievedChunks = topIndices.map((i) => retrievedChunks[i]!);
         } catch {
-          retrievedChunks = retrievedChunks.slice(0, 8);
+          retrievedChunks = retrievedChunks.slice(0, topK);
         }
       }
 

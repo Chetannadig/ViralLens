@@ -95,5 +95,10 @@ export const sendMessage = (convId: string, content: string) =>
     `/api/conversations/${convId}/messages`,
     { method: "POST", body: JSON.stringify({ content }) },
   );
+export const updateConversationScope = (convId: string, scope: string[] | null) =>
+  request<Conversation>(`/api/conversations/${convId}/scope`, {
+    method: "PATCH",
+    body: JSON.stringify({ scope }),
+  });
 export const deleteConversation = (convId: string) =>
   request<{ deleted: boolean }>(`/api/conversations/${convId}`, { method: "DELETE" });

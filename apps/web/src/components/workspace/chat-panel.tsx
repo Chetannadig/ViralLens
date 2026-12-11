@@ -14,6 +14,8 @@ interface Props {
   conversations: Conversation[];
   onSelectConversation: (id: string) => void;
   onDeleteConversation: (id: string) => void;
+  scopedDocs: string[] | null; // null = all documents
+  totalDocs: number;
 }
 
 function AnswerStateBadge({ state }: { state: string | null }) {
@@ -134,6 +136,8 @@ export function ChatPanel({
   conversations,
   onSelectConversation,
   onDeleteConversation,
+  scopedDocs,
+  totalDocs,
 }: Props) {
   const [input, setInput] = useState("");
   const [showHistory, setShowHistory] = useState(false);
@@ -184,11 +188,23 @@ export function ChatPanel({
             <h3 className="text-sm font-semibold text-gray-800">
               {conversation?.title ?? "New conversation"}
             </h3>
-            {conversation && (
-              <p className="text-[10px] text-gray-400">
-                {new Date(conversation.createdAt).toLocaleString()}
-              </p>
-            )}
+            <div className="flex items-center gap-2">
+              {conversation && (
+                <p className="text-[10px] text-gray-400">
+                  {new Date(conversation.createdAt).toLocaleString()}
+                </p>
+              )}
+              <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-medium text-brand-600">
+                <svg className="h-2.5 w-2.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M3 7v10a2 2 0 002 2h14a2 2 0 002-2V9a2 2 0 00-2-2h-6l-2-2H5a2 2 0 00-2 2z" />
+                </svg>
+                {scopedDocs
+                  ? scopedDocs.length === 1
+                    ? scopedDocs[0]
+                    : `${scopedDocs.length} docs selected`
+                  : `All ${totalDocs} documents`}
+              </span>
+            </div>
           </div>
         </div>
         <button

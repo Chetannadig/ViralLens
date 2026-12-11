@@ -2,14 +2,14 @@
 
 import { useSession, signOut } from "@/lib/auth-client";
 import { useRouter } from "next/navigation";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, useRef } from "react";
 import { useDocuments } from "@/hooks/use-documents";
 import { useConversations, useMessages } from "@/hooks/use-conversations";
 import { DocumentSidebar } from "@/components/workspace/document-sidebar";
 import { ChatPanel } from "@/components/workspace/chat-panel";
 import { SourcePanel } from "@/components/workspace/source-panel";
 import type { Citation, Conversation } from "@/lib/api";
-import { createDocument } from "@/lib/api";
+import { createDocument, updateConversationScope } from "@/lib/api";
 
 export default function DashboardPage() {
   const { data: session, isPending } = useSession();
@@ -47,12 +47,33 @@ export default function DashboardPage() {
   } = useMessages(activeConvId);
 
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
+  const scopeSyncRef = useRef(false); // prevent loop when syncing scope
 
   useEffect(() => {
     if (!isPending && !session) {
       router.push("/sign-in");
     }
   }, [isPending, session, router]);
+
+  // Sync selectedDocIds FROM conversation scope when switching conversations
+  useEffect(() => {
+    if (!activeConv) return;
+    scopeSyncRef.current = true;
+    if (activeConv.scope && activeConv.scope.length > 0) {
+      setSelectedDocIds(new Set(activeConv.scope));
+    } else {
+      setSelectedDocIds(new Set());
+    }
+    // Allow scope sync after a tick
+    setTimeout(() => { scopeSyncRef.current = false; }, 0);
+  }, [activeConvId]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // Sync selectedDocIds TO conversation scope when user changes selection
+  useEffect(() => {
+    if (!activeConvId || scopeSyncRef.current) return;
+    const scope = selectedDocIds.size > 0 ? Array.from(selectedDocIds) : null;
+    updateConversationScope(activeConvId, scope).catch(() => {});
+  }, [selectedDocIds, activeConvId]);
 
   // Poll for document status updates while any doc is processing
   useEffect(() => {
@@ -312,6 +333,12 @@ export default function DashboardPage() {
           conversations={conversations}
           onSelectConversation={handleSelectConversation}
           onDeleteConversation={handleDeleteConversation}
+          scopedDocs={
+            selectedDocIds.size > 0
+              ? docs.filter((d) => selectedDocIds.has(d.id)).map((d) => d.title)
+              : null
+          }
+          totalDocs={docs.length}
         />
 
         <SourcePanel

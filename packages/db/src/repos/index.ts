@@ -22,6 +22,7 @@ export {
   listConversations,
   createConversation,
   getConversation,
+  updateConversationScope,
   deleteConversation,
 } from "./conversations.js";
 
