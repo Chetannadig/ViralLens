@@ -10,6 +10,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@docchat/db": "workspace:*",
     "better-auth": "^1.7.30"
   }
 }

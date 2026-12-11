@@ -10,10 +10,11 @@ $$;
 
 -- The app role needs access to the docchat database
 GRANT CONNECT ON DATABASE docchat TO docchat_app;
+GRANT CREATE ON DATABASE docchat TO docchat_app;
 
 -- Grant schema usage and default privileges so migrations by docchat_admin
 -- produce tables the app role can use
-GRANT USAGE ON SCHEMA public TO docchat_app;
+GRANT USAGE, CREATE ON SCHEMA public TO docchat_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO docchat_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public

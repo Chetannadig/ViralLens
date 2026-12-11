@@ -1,12 +1,14 @@
 import { betterAuth } from "better-auth";
+import { drizzleAdapter } from "better-auth/adapters/drizzle";
+import { db } from "@docchat/db";
+import * as schema from "@docchat/db";
 
 export const auth = betterAuth({
-  database: {
-    type: "postgres",
-    url:
-      process.env.DATABASE_URL ??
-      "postgresql://docchat_admin:docchat_local@localhost:5432/docchat",
-  },
+  database: drizzleAdapter(db, {
+    provider: "pg",
+    schema,
+    usePlural: true,
+  }),
   emailAndPassword: {
     enabled: true,
   },
@@ -26,7 +28,10 @@ export const auth = betterAuth({
   },
   advanced: {
     cookiePrefix: "docchat",
-    generateId: false, // let Postgres generate UUIDs
+    database: {
+      generateId: "uuid",
+      validateSchema: false,
+    },
   },
   basePath: "/api/auth",
   trustedOrigins: [process.env.WEB_ORIGIN ?? "http://localhost:3000"],
