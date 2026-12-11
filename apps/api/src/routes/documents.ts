@@ -37,25 +37,46 @@ documentsRouter.get("/", requireUser, async (req, res) => {
         .orderBy(desc(documents.createdAt));
     });
 
-    // Fetch active version info for each document
+    // Fetch active version (or latest version if active not yet set) for each document
     const result = await Promise.all(
       rows.map(async (doc) => {
-        if (!doc.activeVersionId) return { ...doc, activeVersion: null };
-        const [ver] = await withUserTx(db, req.userId!, async (tx) => {
-          return tx
-            .select({
-              id: documentVersions.id,
-              versionNo: documentVersions.versionNo,
-              status: documentVersions.status,
-              progress: documentVersions.progress,
-              pageCount: documentVersions.pageCount,
-              mimeType: documentVersions.mimeType,
-              aiInstructionsFlag: documentVersions.aiInstructionsFlag,
-              createdAt: documentVersions.createdAt,
-            })
-            .from(documentVersions)
-            .where(eq(documentVersions.id, doc.activeVersionId!));
-        });
+        let ver;
+        if (doc.activeVersionId) {
+          [ver] = await withUserTx(db, req.userId!, async (tx) => {
+            return tx
+              .select({
+                id: documentVersions.id,
+                versionNo: documentVersions.versionNo,
+                status: documentVersions.status,
+                progress: documentVersions.progress,
+                pageCount: documentVersions.pageCount,
+                mimeType: documentVersions.mimeType,
+                aiInstructionsFlag: documentVersions.aiInstructionsFlag,
+                createdAt: documentVersions.createdAt,
+              })
+              .from(documentVersions)
+              .where(eq(documentVersions.id, doc.activeVersionId!));
+          });
+        } else {
+          // No active version yet — show the latest version (may be parsing/indexing)
+          [ver] = await withUserTx(db, req.userId!, async (tx) => {
+            return tx
+              .select({
+                id: documentVersions.id,
+                versionNo: documentVersions.versionNo,
+                status: documentVersions.status,
+                progress: documentVersions.progress,
+                pageCount: documentVersions.pageCount,
+                mimeType: documentVersions.mimeType,
+                aiInstructionsFlag: documentVersions.aiInstructionsFlag,
+                createdAt: documentVersions.createdAt,
+              })
+              .from(documentVersions)
+              .where(eq(documentVersions.documentId, doc.id))
+              .orderBy(desc(documentVersions.createdAt))
+              .limit(1);
+          });
+        }
         // Fetch summary if version is ready
         let summary = null;
         if (ver && ver.status === "ready") {

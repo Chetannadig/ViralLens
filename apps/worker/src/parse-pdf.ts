@@ -114,7 +114,7 @@ export async function parsePdf(
   await onProgress?.(`Parsing ${totalPages} pages...`);
 
   // Try LLM transcription
-  const hasApiKey = !!process.env["ANTHROPIC_API_KEY"];
+  const hasApiKey = !!process.env["GEMINI_API_KEY"];
   if (!hasApiKey) {
     await onProgress?.("No API key — using basic text extraction");
     return basicExtraction(buf, totalPages);

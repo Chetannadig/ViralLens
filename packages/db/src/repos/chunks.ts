@@ -81,8 +81,10 @@ export async function searchChunks(userId: string, params: SearchParams) {
   const k = 60; // RRF constant
 
   return withUserTx(db, userId, async (tx) => {
-    const scopeFilter = scope && scope.length > 0
-      ? sql`AND document_id = ANY(${scope})`
+    const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const validScope = scope?.filter((id) => uuidRe.test(id));
+    const scopeFilter = validScope && validScope.length > 0
+      ? sql`AND document_id = ANY(${sql.raw(`ARRAY[${validScope.map((id) => `'${id}'::uuid`).join(",")}]`)})`
       : sql``;
 
     // Vector search (skip when no embedding provided)
