@@ -19,3 +19,7 @@ playwright-report
 
 # Logs
 *.log
+
+# Uploads
+uploads/
+apps/api/uploads/
