@@ -215,9 +215,22 @@ export async function handleIngestVersion(data: IngestJobData) {
     );
   } catch (err) {
     logger.error({ err, versionId }, "Ingestion failed");
+    // Extract a short, useful error message (drizzle dumps the full query)
+    let errorMsg = "Unknown error";
+    if (err instanceof Error) {
+      const pgErr = err as Error & { code?: string; detail?: string; severity?: string; cause?: Error };
+      // Try to get the actual PG error from .cause or specific fields
+      const cause = pgErr.cause?.message ?? pgErr.detail ?? "";
+      const code = pgErr.code ?? "";
+      errorMsg = cause
+        ? `${code} ${cause}`.trim()
+        : pgErr.message.length > 300
+          ? pgErr.message.slice(0, 300) + "..."
+          : pgErr.message;
+    }
     await updateVersionStatus(userId, versionId, {
       status: "failed",
-      error: err instanceof Error ? err.message : "Unknown error",
+      error: errorMsg,
     }).catch(() => {});
   }
 }

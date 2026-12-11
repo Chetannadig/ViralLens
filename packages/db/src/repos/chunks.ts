@@ -54,8 +54,8 @@ export async function insertChunks(userId: string, rows: InsertChunk[]) {
       content: r.content,
       context: r.context ?? null,
       tokenCount: r.tokenCount,
-      embedding: r.embedding ?? null,
-      tsv: r.tsv ?? null,
+      // Only pass embedding when present; omit tsv (populated via UPDATE below)
+      ...(r.embedding && r.embedding.length > 0 ? { embedding: r.embedding } : {}),
     }));
     const inserted = await tx.insert(chunks).values(values).returning({ id: chunks.id });
 
