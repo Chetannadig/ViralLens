@@ -266,8 +266,9 @@ async function generateAnswer(
       .replace(/<answer_state>.*<\/answer_state>/, "")
       .trim();
 
-    // Build citations from the chunks that were used
-    const citationData = chunks.map((c) => ({
+    // Build citations from real chunks only (skip synthetic summary chunks)
+    const realChunks = chunks.filter((c) => !c.id.startsWith("summary-"));
+    const citationData = realChunks.map((c) => ({
       documentId: c.documentId,
       versionId: c.versionId,
       chunkId: c.id,
@@ -297,7 +298,7 @@ async function generateAnswer(
         content,
       answerState: "partial",
       model: "fallback",
-      citationData: chunks.map((c) => ({
+      citationData: chunks.filter((c) => !c.id.startsWith("summary-")).map((c) => ({
         documentId: c.documentId,
         versionId: c.versionId,
         chunkId: c.id,
