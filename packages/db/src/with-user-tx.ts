@@ -11,8 +11,13 @@ export async function withUserTx<TSchema extends Record<string, unknown>, T>(
   fn: (tx: PostgresJsDatabase<TSchema>) => Promise<T>,
 ): Promise<T> {
   return db.transaction(async (tx) => {
+    // SET LOCAL does not support parameterized values in PostgreSQL.
+    // We must validate the userId is a UUID to prevent injection, then use sql.raw.
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(userId)) {
+      throw new Error("Invalid userId format");
+    }
     await tx.execute(
-      sql`SET LOCAL app.user_id = ${userId}`,
+      sql.raw(`SET LOCAL app.user_id = '${userId}'`),
     );
     return fn(tx as unknown as PostgresJsDatabase<TSchema>);
   });
