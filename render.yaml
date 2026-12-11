@@ -3,7 +3,7 @@ services:
     name: docchat-api
     runtime: node
     plan: free
-    buildCommand: corepack enable && pnpm install --frozen-lockfile=false
+    buildCommand: pnpm install --frozen-lockfile=false
     startCommand: cd apps/api && npx tsx src/start.ts
     envVars:
       - key: DATABASE_URL
