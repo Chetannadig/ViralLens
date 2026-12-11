@@ -246,7 +246,7 @@ async function generateAnswer(
     return {
       content,
       answerState,
-      model: "gemini-2.0-flash",
+      model: "gemini-3.5-flash",
       citationData,
     };
   } catch (err) {

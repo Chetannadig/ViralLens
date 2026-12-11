@@ -1,13 +1,13 @@
 import type { Task } from "./types.js";
 
 const MODEL_TABLE: Record<Task, string> = {
-  answer: "gemini-2.0-flash",
-  transcribe_pages: "gemini-2.0-flash",
-  contextualize_chunk: "gemini-2.0-flash",
-  summarize_document: "gemini-2.0-flash",
-  screen_ai_instructions: "gemini-2.0-flash",
-  rewrite_query: "gemini-2.0-flash",
-  judge_eval: "gemini-2.0-flash",
+  answer: "gemini-3.5-flash",
+  transcribe_pages: "gemini-3.5-flash",
+  contextualize_chunk: "gemini-3.5-flash",
+  summarize_document: "gemini-3.5-flash",
+  screen_ai_instructions: "gemini-3.5-flash",
+  rewrite_query: "gemini-3.5-flash",
+  judge_eval: "gemini-3.5-flash",
 };
 
 const TIMEOUT_TABLE: Record<Task, number> = {
