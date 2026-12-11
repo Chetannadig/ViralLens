@@ -58,6 +58,19 @@ export async function insertChunks(userId: string, rows: InsertChunk[]) {
       tsv: r.tsv ?? null,
     }));
     const inserted = await tx.insert(chunks).values(values).returning({ id: chunks.id });
+
+    // Populate tsvector for full-text search using Postgres's native function.
+    // We do this as an UPDATE after INSERT because drizzle cannot inline
+    // to_tsvector() as a column default in the values clause.
+    if (inserted.length > 0) {
+      const ids = inserted.map((r) => r.id);
+      await tx.execute(
+        sql`UPDATE chunks
+            SET tsv = to_tsvector('english', coalesce(context, '') || ' ' || content)
+            WHERE id = ANY(${ids})`,
+      );
+    }
+
     return inserted;
   });
 }
