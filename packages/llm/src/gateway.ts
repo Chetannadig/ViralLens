@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI, TaskType, type Content, type Part } from "@google/generative-ai";
+import { GoogleGenerativeAI, type Content, type Part } from "@google/generative-ai";
 import { getModelForTask, getTimeoutForTask } from "./router.js";
 import type {
   Task,
@@ -177,22 +177,45 @@ export async function embed(
 
   if (texts.length === 0) return [];
 
-  const client = new GoogleGenerativeAI(apiKey);
-  const model = client.getGenerativeModel({ model: "text-embedding-004" });
+  // Use REST API directly to support outputDimensionality=768 to match our vector(768) column
+  const BATCH_SIZE = 100;
+  const EMBED_DIM = 768;
+  const allEmbeddings: number[][] = [];
 
-  // Gemini embedding API supports batch requests
   const taskType = kind === "document"
-    ? TaskType.RETRIEVAL_DOCUMENT
-    : TaskType.RETRIEVAL_QUERY;
+    ? "RETRIEVAL_DOCUMENT"
+    : "RETRIEVAL_QUERY";
 
   try {
-    const result = await model.batchEmbedContents({
-      requests: texts.map((text) => ({
-        content: { role: "user", parts: [{ text }] },
-        taskType,
-      })),
-    });
-    return result.embeddings.map((e) => e.values);
+    for (let i = 0; i < texts.length; i += BATCH_SIZE) {
+      const batch = texts.slice(i, i + BATCH_SIZE);
+      const body = {
+        requests: batch.map((text) => ({
+          model: "models/gemini-embedding-001",
+          content: { parts: [{ text }] },
+          taskType,
+          outputDimensionality: EMBED_DIM,
+        })),
+      };
+
+      const res = await fetch(
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:batchEmbedContents?key=${apiKey}`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      );
+
+      if (!res.ok) {
+        const errBody = await res.text();
+        throw new Error(`Embedding API ${res.status}: ${errBody.slice(0, 200)}`);
+      }
+
+      const data = (await res.json()) as { embeddings: Array<{ values: number[] }> };
+      allEmbeddings.push(...data.embeddings.map((e) => e.values));
+    }
+    return allEmbeddings;
   } catch (err) {
     console.warn("[llm/embed] Gemini embedding error:", err instanceof Error ? err.message : err);
     return texts.map(() => []);
