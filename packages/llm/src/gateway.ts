@@ -1,4 +1,4 @@
-import Anthropic from "@anthropic-ai/sdk";
+import { GoogleGenerativeAI, TaskType, type Content, type Part } from "@google/generative-ai";
 import { getModelForTask, getTimeoutForTask } from "./router.js";
 import type {
   Task,
@@ -9,28 +9,38 @@ import type {
   ContentBlock,
 } from "./types.js";
 
-const anthropic = new Anthropic(); // reads ANTHROPIC_API_KEY from env
+function getClient(): GoogleGenerativeAI {
+  const apiKey = process.env["GEMINI_API_KEY"];
+  if (!apiKey) throw new Error("GEMINI_API_KEY is not set");
+  return new GoogleGenerativeAI(apiKey);
+}
 
-/** Map our ContentBlock to Anthropic SDK content blocks. */
-function toAnthropicContent(
-  content: string | ContentBlock[],
-): Anthropic.MessageCreateParams["messages"][number]["content"] {
+/** Convert our ContentBlock[] to Gemini Part[]. */
+function toParts(content: string | ContentBlock[]): Part[] {
   if (typeof content === "string") {
-    return content;
+    return [{ text: content }];
   }
   return content.map((block) => {
     if (block.type === "text") {
-      return { type: "text" as const, text: block.text };
+      return { text: block.text };
     }
     return {
-      type: "document" as const,
-      source: {
-        type: "base64" as const,
-        media_type: block.source.mediaType as "application/pdf",
+      inlineData: {
+        mimeType: block.source.mediaType,
         data: block.source.data,
       },
     };
   });
+}
+
+/** Convert our messages to Gemini contents format. */
+function toContents(
+  messages: GenerateInput["messages"],
+): Content[] {
+  return messages.map((m) => ({
+    role: m.role === "assistant" ? "model" : "user",
+    parts: toParts(m.content),
+  }));
 }
 
 /**
@@ -41,37 +51,44 @@ export async function generate(
   input: GenerateInput,
   _ctx: RequestCtx,
 ): Promise<{ text: string; tokensIn: number; tokensOut: number }> {
-  const model = getModelForTask(task);
+  const client = getClient();
+  const modelName = getModelForTask(task);
   const timeout = getTimeoutForTask(task);
 
-  const messages: Anthropic.MessageCreateParams["messages"] = input.messages.map(
-    (m) => ({
-      role: m.role,
-      content: toAnthropicContent(m.content),
-    }),
-  );
-
-  const response = await anthropic.messages.create(
-    {
-      model,
-      max_tokens: input.maxTokens ?? 4096,
+  const model = client.getGenerativeModel({
+    model: modelName,
+    ...(input.system ? { systemInstruction: input.system } : {}),
+    generationConfig: {
+      maxOutputTokens: input.maxTokens ?? 4096,
       ...(input.temperature != null ? { temperature: input.temperature } : {}),
-      ...(input.system ? { system: input.system } : {}),
-      messages,
     },
-    { timeout },
-  );
+  });
 
-  const text = response.content
-    .filter((b): b is Anthropic.TextBlock => b.type === "text")
-    .map((b) => b.text)
-    .join("");
+  const contents = toContents(input.messages);
 
-  return {
-    text,
-    tokensIn: response.usage.input_tokens,
-    tokensOut: response.usage.output_tokens,
-  };
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
+
+  try {
+    const result = await model.generateContent(
+      { contents },
+      { signal: controller.signal },
+    );
+    clearTimeout(timer);
+
+    const response = result.response;
+    const text = response.text();
+    const usage = response.usageMetadata;
+
+    return {
+      text,
+      tokensIn: usage?.promptTokenCount ?? 0,
+      tokensOut: usage?.candidatesTokenCount ?? 0,
+    };
+  } catch (err) {
+    clearTimeout(timer);
+    throw err;
+  }
 }
 
 /** Parse answer_state from the last line of a response. */
@@ -96,43 +113,45 @@ export async function* stream(
   input: GenerateInput,
   _ctx: RequestCtx,
 ): AsyncGenerator<StreamEvent> {
-  const model = getModelForTask(task);
+  const client = getClient();
+  const modelName = getModelForTask(task);
   const timeout = getTimeoutForTask(task);
 
-  const messages: Anthropic.MessageCreateParams["messages"] = input.messages.map(
-    (m) => ({
-      role: m.role,
-      content: toAnthropicContent(m.content),
-    }),
-  );
-
-  const response = anthropic.messages.stream(
-    {
-      model,
-      max_tokens: input.maxTokens ?? 4096,
+  const model = client.getGenerativeModel({
+    model: modelName,
+    ...(input.system ? { systemInstruction: input.system } : {}),
+    generationConfig: {
+      maxOutputTokens: input.maxTokens ?? 4096,
       ...(input.temperature != null ? { temperature: input.temperature } : {}),
-      ...(input.system ? { system: input.system } : {}),
-      messages,
     },
-    { timeout },
-  );
+  });
+
+  const contents = toContents(input.messages);
+
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeout);
 
   let fullText = "";
 
   try {
-    for await (const event of response) {
-      if (
-        event.type === "content_block_delta" &&
-        event.delta.type === "text_delta"
-      ) {
-        fullText += event.delta.text;
-        yield { type: "text_delta", text: event.delta.text };
+    const result = await model.generateContentStream(
+      { contents },
+      { signal: controller.signal },
+    );
+
+    for await (const chunk of result.stream) {
+      const text = chunk.text();
+      if (text) {
+        fullText += text;
+        yield { type: "text_delta", text };
       }
     }
 
+    clearTimeout(timer);
     const answerState = parseAnswerState(fullText);
     yield { type: "done", answerState };
   } catch (err) {
+    clearTimeout(timer);
     yield {
       type: "error",
       text: err instanceof Error ? err.message : "Unknown streaming error",
@@ -141,96 +160,54 @@ export async function* stream(
 }
 
 /**
- * Generate embeddings using the Voyage API.
- * Uses voyage-3-large for document chunks, voyage-3-lite for queries.
- * Returns empty arrays if VOYAGE_API_KEY is not set (graceful degradation).
+ * Generate embeddings using the Gemini embedding API.
+ * Uses text-embedding-004 for both documents and queries.
+ * Returns empty arrays if GEMINI_API_KEY is not set.
  */
 export async function embed(
   kind: "document" | "query",
   texts: string[],
   _ctx: RequestCtx,
 ): Promise<number[][]> {
-  const apiKey = process.env["VOYAGE_API_KEY"];
+  const apiKey = process.env["GEMINI_API_KEY"];
   if (!apiKey) {
-    console.warn("[llm/embed] VOYAGE_API_KEY not set, returning empty embeddings");
+    console.warn("[llm/embed] GEMINI_API_KEY not set, returning empty embeddings");
     return texts.map(() => []);
   }
 
-  if (texts.length === 0) {
-    return [];
-  }
+  if (texts.length === 0) return [];
 
-  const model = kind === "document" ? "voyage-3-large" : "voyage-3-lite";
+  const client = new GoogleGenerativeAI(apiKey);
+  const model = client.getGenerativeModel({ model: "text-embedding-004" });
 
-  const response = await fetch("https://api.voyageai.com/v1/embeddings", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model,
-      input: texts,
-      input_type: kind === "document" ? "document" : "query",
-    }),
-  });
+  // Gemini embedding API supports batch requests
+  const taskType = kind === "document"
+    ? TaskType.RETRIEVAL_DOCUMENT
+    : TaskType.RETRIEVAL_QUERY;
 
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "unknown error");
-    console.warn(`[llm/embed] Voyage API error ${response.status}: ${errorText}`);
+  try {
+    const result = await model.batchEmbedContents({
+      requests: texts.map((text) => ({
+        content: { role: "user", parts: [{ text }] },
+        taskType,
+      })),
+    });
+    return result.embeddings.map((e) => e.values);
+  } catch (err) {
+    console.warn("[llm/embed] Gemini embedding error:", err instanceof Error ? err.message : err);
     return texts.map(() => []);
   }
-
-  const data = (await response.json()) as {
-    data: Array<{ embedding: number[] }>;
-  };
-  return data.data.map((d) => d.embedding);
 }
 
 /**
- * Rerank passages using the Voyage rerank API.
- * Returns passages sorted by relevance score.
- * Falls back to original order if VOYAGE_API_KEY is not set.
+ * Rerank passages. Gemini doesn't have a native rerank API,
+ * so we fall back to original order (sorted by search score).
  */
 export async function rerank(
-  query: string,
+  _query: string,
   passages: string[],
   _ctx: RequestCtx,
 ): Promise<RerankHit[]> {
-  const apiKey = process.env["VOYAGE_API_KEY"];
-  if (!apiKey) {
-    console.warn("[llm/rerank] VOYAGE_API_KEY not set, returning original order");
-    return passages.map((_, index) => ({ index, relevanceScore: 1 - index * 0.01 }));
-  }
-
-  if (passages.length === 0) {
-    return [];
-  }
-
-  const response = await fetch("https://api.voyageai.com/v1/rerank", {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      Authorization: `Bearer ${apiKey}`,
-    },
-    body: JSON.stringify({
-      model: "rerank-2",
-      query,
-      documents: passages,
-    }),
-  });
-
-  if (!response.ok) {
-    const errorText = await response.text().catch(() => "unknown error");
-    console.warn(`[llm/rerank] Voyage API error ${response.status}: ${errorText}`);
-    return passages.map((_, index) => ({ index, relevanceScore: 1 - index * 0.01 }));
-  }
-
-  const data = (await response.json()) as {
-    results: Array<{ index: number; relevance_score: number }>;
-  };
-  return data.results.map((r) => ({
-    index: r.index,
-    relevanceScore: r.relevance_score,
-  }));
+  // No native rerank in Gemini — return original order from search
+  return passages.map((_, index) => ({ index, relevanceScore: 1 - index * 0.01 }));
 }

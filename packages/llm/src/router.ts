@@ -1,13 +1,13 @@
 import type { Task } from "./types.js";
 
 const MODEL_TABLE: Record<Task, string> = {
-  answer: "claude-sonnet-4-5-20250514",
-  transcribe_pages: "claude-haiku-4-5-20251001",
-  contextualize_chunk: "claude-haiku-4-5-20251001",
-  summarize_document: "claude-haiku-4-5-20251001",
-  screen_ai_instructions: "claude-haiku-4-5-20251001",
-  rewrite_query: "claude-haiku-4-5-20251001",
-  judge_eval: "claude-opus-4-5-20250918",
+  answer: "gemini-2.0-flash",
+  transcribe_pages: "gemini-2.0-flash",
+  contextualize_chunk: "gemini-2.0-flash",
+  summarize_document: "gemini-2.0-flash",
+  screen_ai_instructions: "gemini-2.0-flash",
+  rewrite_query: "gemini-2.0-flash",
+  judge_eval: "gemini-2.0-flash",
 };
 
 const TIMEOUT_TABLE: Record<Task, number> = {

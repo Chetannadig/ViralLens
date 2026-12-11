@@ -17,7 +17,7 @@ import { sql } from "drizzle-orm";
 
 const vector = customType<{ data: number[]; driverParam: string }>({
   dataType() {
-    return "vector(1024)";
+    return "vector(768)";
   },
   toDriver(value: number[]): string {
     return `[${value.join(",")}]`;

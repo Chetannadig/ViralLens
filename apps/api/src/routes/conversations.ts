@@ -246,7 +246,7 @@ async function generateAnswer(
     return {
       content,
       answerState,
-      model: "claude-sonnet-4-20250514",
+      model: "gemini-2.0-flash",
       citationData,
     };
   } catch (err) {
