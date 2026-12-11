@@ -89,39 +89,44 @@ export default function DashboardPage() {
 
   const handleSendMessage = useCallback(
     async (content: string) => {
-      if (activeConvId) {
-        await send(content);
-        await refreshConvs();
-        return;
-      }
-      // New conversation: create, show optimistic user message, send, display response
-      const scope =
-        selectedDocIds.size > 0 ? Array.from(selectedDocIds) : undefined;
-      const conv = await createConv(scope);
-      setActiveConvId(conv.id);
-
-      // Show optimistic user message immediately
-      const optimisticUserMsg: import("@/lib/api").Message = {
-        id: "temp-" + Date.now(),
-        conversationId: conv.id,
-        role: "user",
-        content,
-        answerState: null,
-        model: null,
-        createdAt: new Date().toISOString(),
-        citations: [],
-      };
-      updateMessages([optimisticUserMsg]);
-      setSending(true);
-
       try {
-        const { sendMessage: apiSend } = await import("@/lib/api");
-        const { userMessage, assistantMessage } = await apiSend(conv.id, content);
-        updateMessages([userMessage, assistantMessage]);
-      } finally {
+        if (activeConvId) {
+          await send(content);
+          await refreshConvs();
+          return;
+        }
+        // New conversation: create, show optimistic user message, send, display response
+        const scope =
+          selectedDocIds.size > 0 ? Array.from(selectedDocIds) : undefined;
+        const conv = await createConv(scope);
+        setActiveConvId(conv.id);
+
+        // Show optimistic user message immediately
+        const optimisticUserMsg: import("@/lib/api").Message = {
+          id: "temp-" + Date.now(),
+          conversationId: conv.id,
+          role: "user",
+          content,
+          answerState: null,
+          model: null,
+          createdAt: new Date().toISOString(),
+          citations: [],
+        };
+        updateMessages([optimisticUserMsg]);
+        setSending(true);
+
+        try {
+          const { sendMessage: apiSend } = await import("@/lib/api");
+          const { userMessage, assistantMessage } = await apiSend(conv.id, content);
+          updateMessages([userMessage, assistantMessage]);
+        } finally {
+          setSending(false);
+        }
+        await refreshConvs();
+      } catch (err) {
         setSending(false);
+        console.error("Failed to send message:", err);
       }
-      await refreshConvs();
     },
     [activeConvId, selectedDocIds, createConv, send, refreshConvs, updateMessages, setSending],
   );
