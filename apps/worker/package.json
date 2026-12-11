@@ -4,10 +4,13 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/index.ts",
+    "dev": "tsx watch --env-file=../../.env src/index.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@docchat/db": "workspace:*",
+    "@docchat/llm": "workspace:*",
+    "@docchat/prompts": "workspace:*",
     "pg-boss": "^12.41.0",
     "pino": "^10.4.0"
   },

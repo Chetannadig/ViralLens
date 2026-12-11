@@ -4,6 +4,8 @@ import cors from "cors";
 import { auth, toNodeHandler } from "@docchat/auth";
 import { requireUser } from "./middleware/require-user.js";
 import { logger } from "./logger.js";
+import { documentsRouter } from "./routes/documents.js";
+import { conversationsRouter } from "./routes/conversations.js";
 
 export const app: ReturnType<typeof express> = express();
 
@@ -35,6 +37,12 @@ app.get("/health", (_req, res) => {
 app.get("/api/me", requireUser, (req, res) => {
   res.json({ userId: req.userId, email: req.userEmail });
 });
+
+// Document management
+app.use("/api/documents", documentsRouter);
+
+// Conversations and chat
+app.use("/api/conversations", conversationsRouter);
 
 // Request logging (content-free: IDs, timings, no body text)
 app.use((req, res, next) => {

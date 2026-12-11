@@ -5,5 +5,13 @@
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  },
+  "dependencies": {
+    "@docchat/db": "workspace:*",
+    "@docchat/llm": "workspace:*",
+    "drizzle-orm": "^0.45.4"
   }
 }

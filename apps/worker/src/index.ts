@@ -1,5 +1,6 @@
 import { PgBoss } from "pg-boss";
 import pino from "pino";
+import { handleIngestVersion } from "./ingest.js";
 
 const logger = pino({
   level: process.env.LOG_LEVEL ?? "info",
@@ -21,18 +22,38 @@ async function start() {
   await boss.start();
   logger.info("pg-boss started");
 
+  // pg-boss v12 requires queues to be created before listening
+  await boss.createQueue("ingest-version");
+  await boss.createQueue("purge-storage");
+  logger.info("Queues ensured");
+
   await boss.work("ingest-version", { batchSize: 1 }, async (jobs) => {
     const job = jobs[0];
     if (!job) return;
-    logger.info({ jobId: job.id }, "ingest-version: placeholder");
-    // Real implementation in P2
+    logger.info({ jobId: job.id }, "ingest-version: starting");
+    await handleIngestVersion(
+      job.data as {
+        versionId: string;
+        documentId: string;
+        userId: string;
+      },
+    );
+    logger.info({ jobId: job.id }, "ingest-version: completed");
   });
 
   await boss.work("purge-storage", { batchSize: 1 }, async (jobs) => {
     const job = jobs[0];
     if (!job) return;
+    const data = job.data as { storageKey: string };
     logger.info({ jobId: job.id }, "purge-storage: placeholder");
-    // Real implementation in P4
+    // In production: delete file from S3/R2
+    // For local dev: could unlink the file
+    try {
+      const { unlink } = await import("node:fs/promises");
+      await unlink(data.storageKey).catch(() => {});
+    } catch {
+      // ignore
+    }
   });
 
   logger.info("Workers registered");
