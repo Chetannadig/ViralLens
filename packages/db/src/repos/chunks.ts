@@ -1,4 +1,4 @@
-import { sql } from "drizzle-orm";
+import { sql, inArray } from "drizzle-orm";
 import { db } from "../client.js";
 import { chunks } from "../schema.js";
 import { withUserTx } from "../with-user-tx.js";
@@ -19,7 +19,7 @@ interface InsertChunk {
 }
 
 interface SearchParams {
-  embedding: number[];
+  embedding?: number[];
   queryText: string;
   scope?: string[];
   limit: number;
@@ -64,11 +64,12 @@ export async function insertChunks(userId: string, rows: InsertChunk[]) {
     // to_tsvector() as a column default in the values clause.
     if (inserted.length > 0) {
       const ids = inserted.map((r) => r.id);
-      await tx.execute(
-        sql`UPDATE chunks
-            SET tsv = to_tsvector('english', coalesce(context, '') || ' ' || content)
-            WHERE id = ANY(${ids})`,
-      );
+      await tx
+        .update(chunks)
+        .set({
+          tsv: sql`to_tsvector('english', coalesce(context, '') || ' ' || content)`,
+        })
+        .where(inArray(chunks.id, ids));
     }
 
     return inserted;
@@ -80,21 +81,24 @@ export async function searchChunks(userId: string, params: SearchParams) {
   const k = 60; // RRF constant
 
   return withUserTx(db, userId, async (tx) => {
-    const embeddingLiteral = `'[${embedding.join(",")}]'::vector`;
     const scopeFilter = scope && scope.length > 0
       ? sql`AND document_id = ANY(${scope})`
       : sql``;
 
-    // Vector search
-    const vectorResults = await tx.execute<{ id: string; score: number }>(sql`
-      SELECT id, 1 - (embedding <=> ${sql.raw(embeddingLiteral)}) as score
-      FROM chunks
-      WHERE owner_id = current_setting('app.user_id')::uuid
-        AND searchable = true
-        ${scopeFilter}
-      ORDER BY embedding <=> ${sql.raw(embeddingLiteral)}
-      LIMIT ${limit}
-    `);
+    // Vector search (skip when no embedding provided)
+    let vectorResults: Array<{ id: string; score: number }> = [];
+    if (embedding && embedding.length > 0) {
+      const embeddingLiteral = `'[${embedding.join(",")}]'::vector`;
+      vectorResults = await tx.execute<{ id: string; score: number }>(sql`
+        SELECT id, 1 - (embedding <=> ${sql.raw(embeddingLiteral)}) as score
+        FROM chunks
+        WHERE owner_id = current_setting('app.user_id')::uuid
+          AND searchable = true
+          ${scopeFilter}
+        ORDER BY embedding <=> ${sql.raw(embeddingLiteral)}
+        LIMIT ${limit}
+      `);
+    }
 
     // Fulltext search
     const ftsResults = await tx.execute<{ id: string; score: number }>(sql`

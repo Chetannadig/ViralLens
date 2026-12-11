@@ -367,17 +367,15 @@ conversationsRouter.post("/:id/messages", requireUser, async (req, res) => {
         score: number;
       }> = [];
 
-      if (queryEmbedding.length > 0) {
-        try {
-          retrievedChunks = await searchChunks(req.userId!, {
-            embedding: queryEmbedding,
-            queryText: query,
-            scope: conv.scope ?? undefined,
-            limit: 40,
-          });
-        } catch (err) {
-          logger.warn({ err }, "Search failed");
-        }
+      try {
+        retrievedChunks = await searchChunks(req.userId!, {
+          embedding: queryEmbedding.length > 0 ? queryEmbedding : undefined,
+          queryText: query,
+          scope: conv.scope ?? undefined,
+          limit: 40,
+        });
+      } catch (err) {
+        logger.warn({ err }, "Search failed");
       }
 
       // 4. Rerank (take top 8)
