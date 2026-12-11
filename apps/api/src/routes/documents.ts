@@ -15,8 +15,8 @@ import {
 } from "@docchat/db";
 import { eq, and, desc, sql } from "drizzle-orm";
 
-// Local file storage (dev only — production uses S3/R2)
-const UPLOAD_DIR = join(process.cwd(), "uploads");
+// Local file storage (ephemeral on Render — production would use S3/R2)
+const UPLOAD_DIR = process.env.UPLOAD_DIR ?? join(process.cwd(), "uploads");
 mkdirSync(UPLOAD_DIR, { recursive: true });
 const upload = multer({ dest: UPLOAD_DIR, limits: { fileSize: 50 * 1024 * 1024 } });
 

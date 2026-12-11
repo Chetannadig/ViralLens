@@ -1,0 +1,20 @@
+services:
+  - type: web
+    name: docchat-api
+    runtime: node
+    plan: free
+    buildCommand: npm i -g pnpm && pnpm install --frozen-lockfile=false
+    startCommand: cd apps/api && npx tsx src/start.ts
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: BETTER_AUTH_SECRET
+        sync: false
+      - key: BETTER_AUTH_URL
+        sync: false
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: WEB_ORIGIN
+        sync: false
+      - key: NODE_ENV
+        value: production

@@ -23,3 +23,6 @@ playwright-report
 # Uploads
 uploads/
 apps/api/uploads/
+# Neon
+.neon
+neon.ts
