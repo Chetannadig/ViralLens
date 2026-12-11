@@ -54,7 +54,27 @@ Format: Decision / Alternatives / Why.
 
 ---
 
-## 6. Next.js proxy rewrite for same-origin cookies
+## 6. PDF parsing via pdf-lib slicing + LLM transcription
+
+**Decision:** Split PDFs into 10-page slices using pdf-lib, send each slice as a base64 document block to Haiku for vision-based transcription. Run 4 slices concurrently. Fall back to basic text extraction when no API key is set.
+
+**Alternatives:** Python-based Docling parser; pdf.js text extraction only; full-document LLM calls.
+
+**Why:** The brief says TypeScript throughout, ruling out Docling. Vision-based transcription handles tables and scanned pages that pdf.js text extraction misses. Slicing keeps each LLM call under the timeout and enables page-level progress reporting. The fallback ensures the pipeline works in dev without API keys.
+
+---
+
+## 7. tsvector generated server-side on chunk INSERT
+
+**Decision:** After inserting chunk rows, run `UPDATE chunks SET tsv = to_tsvector('english', coalesce(context, '') || ' ' || content)` in the same transaction. This uses Postgres's native full-text processing.
+
+**Alternatives:** Generate tsvectors in application code; use a database trigger; require the caller to pass pre-computed tsvectors.
+
+**Why:** Postgres handles stemming, stop words and normalization correctly. Doing it in-transaction means chunks are immediately searchable after activation. No trigger needed — the repo function is the single insert path (invariant 1).
+
+---
+
+## 8. Next.js proxy rewrite for same-origin cookies
 
 **Decision:** Next.js rewrites `/api/*` to the Express server so the browser talks to one origin and session cookies work with SameSite=Lax.
 
