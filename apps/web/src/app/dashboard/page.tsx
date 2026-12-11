@@ -9,12 +9,12 @@ import { DocumentSidebar } from "@/components/workspace/document-sidebar";
 import { ChatPanel } from "@/components/workspace/chat-panel";
 import { SourcePanel } from "@/components/workspace/source-panel";
 import type { Citation, Conversation } from "@/lib/api";
+import { createDocument } from "@/lib/api";
 
 export default function DashboardPage() {
   const { data: session, isPending } = useSession();
   const router = useRouter();
 
-  // Document state
   const {
     docs,
     loading: docsLoading,
@@ -24,10 +24,8 @@ export default function DashboardPage() {
     rename: renameDoc,
   } = useDocuments();
 
-  // Scope: which documents to search
   const [selectedDocIds, setSelectedDocIds] = useState<Set<string>>(new Set());
 
-  // Conversation state
   const {
     conversations,
     refresh: refreshConvs,
@@ -38,25 +36,34 @@ export default function DashboardPage() {
   const activeConv =
     conversations.find((c) => c.id === activeConvId) ?? null;
 
-  // Messages
   const {
     messages,
     loading: msgsLoading,
     sending,
     send,
+    refresh: refreshMsgs,
   } = useMessages(activeConvId);
 
-  // Source panel
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
 
-  // Auth guard
   useEffect(() => {
     if (!isPending && !session) {
       router.push("/sign-in");
     }
   }, [isPending, session, router]);
 
-  // Handle sending: create conversation if needed, then send message
+  // Poll for document status updates while any doc is processing
+  useEffect(() => {
+    const hasProcessing = docs.some(
+      (d) =>
+        d.activeVersion &&
+        ["uploaded", "parsing", "indexing"].includes(d.activeVersion.status),
+    );
+    if (!hasProcessing) return;
+    const interval = setInterval(refreshDocs, 3000);
+    return () => clearInterval(interval);
+  }, [docs, refreshDocs]);
+
   const handleSendMessage = useCallback(
     async (content: string) => {
       if (activeConvId) {
@@ -64,19 +71,16 @@ export default function DashboardPage() {
         await refreshConvs();
         return;
       }
-      // Create conversation first, then send
       const scope =
         selectedDocIds.size > 0 ? Array.from(selectedDocIds) : undefined;
       const conv = await createConv(scope);
       setActiveConvId(conv.id);
-      // We need to wait for the useMessages hook to pick up the new ID
-      // So we do the send directly via API
       const { sendMessage } = await import("@/lib/api");
       await sendMessage(conv.id, content);
-      // Refresh to get the messages
       await refreshConvs();
+      setTimeout(() => refreshMsgs(), 100);
     },
-    [activeConvId, selectedDocIds, createConv, send, refreshConvs],
+    [activeConvId, selectedDocIds, createConv, send, refreshConvs, refreshMsgs],
   );
 
   const handleNewChat = useCallback(() => {
@@ -114,7 +118,6 @@ export default function DashboardPage() {
 
   const handleUpload = useCallback(
     async (docId: string, file: File) => {
-      // Create version record
       const res = await fetch(`/api/documents/${docId}/versions`, {
         method: "POST",
         credentials: "include",
@@ -130,8 +133,6 @@ export default function DashboardPage() {
       }
       const { version } = await res.json();
 
-      // For local dev without S3, upload the file directly to the ingest endpoint
-      // In production this would go to a signed S3 URL
       const formData = new FormData();
       formData.append("file", file);
 
@@ -145,7 +146,6 @@ export default function DashboardPage() {
       );
 
       if (uploadRes.ok) {
-        // Trigger ingestion
         await fetch(
           `/api/documents/${docId}/versions/${version.id}/ingest`,
           {
@@ -161,10 +161,54 @@ export default function DashboardPage() {
     [refreshDocs],
   );
 
+  const handleUploadFiles = useCallback(
+    async (files: File[]) => {
+      for (const file of files) {
+        const title = file.name.replace(/\.[^.]+$/, "") || file.name;
+        const doc = await createDocument(title);
+
+        const res = await fetch(`/api/documents/${doc.id}/versions`, {
+          method: "POST",
+          credentials: "include",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            mimeType: file.type || "application/pdf",
+            fileName: file.name,
+          }),
+        });
+        if (!res.ok) continue;
+        const { version } = await res.json();
+
+        const formData = new FormData();
+        formData.append("file", file);
+        const uploadRes = await fetch(
+          `/api/documents/${doc.id}/versions/${version.id}/upload`,
+          { method: "POST", credentials: "include", body: formData },
+        );
+
+        if (uploadRes.ok) {
+          await fetch(
+            `/api/documents/${doc.id}/versions/${version.id}/ingest`,
+            {
+              method: "POST",
+              credentials: "include",
+              headers: { "Content-Type": "application/json" },
+            },
+          );
+        }
+      }
+      await refreshDocs();
+    },
+    [refreshDocs],
+  );
+
   if (isPending) {
     return (
-      <div className="flex min-h-screen items-center justify-center">
-        <p className="text-sm text-gray-500">Loading...</p>
+      <div className="flex min-h-screen items-center justify-center bg-gradient-to-br from-brand-50 via-white to-purple-50">
+        <div className="flex flex-col items-center gap-3">
+          <div className="h-10 w-10 animate-spin rounded-full border-3 border-brand-200 border-t-brand-600" />
+          <p className="text-sm font-medium text-gray-500">Loading workspace...</p>
+        </div>
       </div>
     );
   }
@@ -172,21 +216,46 @@ export default function DashboardPage() {
   if (!session) return null;
 
   return (
-    <div className="flex h-screen flex-col">
+    <div className="flex h-screen flex-col bg-slate-50">
       {/* Top bar */}
-      <header className="flex items-center justify-between border-b border-gray-200 bg-white px-4 py-2">
-        <div className="flex items-center gap-3">
-          <h1 className="text-lg font-bold text-gray-900">DocChat</h1>
-          <span className="rounded bg-gray-100 px-2 py-0.5 text-[10px] font-medium text-gray-500">
-            {docs.length} docs
-          </span>
+      <header className="flex items-center justify-between border-b border-slate-200 bg-white px-5 py-2.5 shadow-sm">
+        <div className="flex items-center gap-4">
+          <div className="flex items-center gap-2">
+            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-gradient-to-br from-brand-500 to-purple-600 shadow-sm">
+              <svg className="h-4 w-4 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z" />
+              </svg>
+            </div>
+            <h1 className="text-lg font-bold bg-gradient-to-r from-brand-600 to-purple-600 bg-clip-text text-transparent">
+              DocChat
+            </h1>
+          </div>
+          <div className="flex items-center gap-2 rounded-full bg-brand-50 px-3 py-1">
+            <div className="h-1.5 w-1.5 rounded-full bg-brand-500" />
+            <span className="text-xs font-medium text-brand-700">
+              {docs.length} {docs.length === 1 ? "document" : "documents"}
+            </span>
+          </div>
         </div>
         <div className="flex items-center gap-3">
-          <span className="text-xs text-gray-500">{session.user.email}</span>
+          <a
+            href="/"
+            className="rounded-lg px-3 py-1.5 text-xs font-medium text-gray-500 hover:bg-gray-100 hover:text-gray-700"
+          >
+            Home
+          </a>
+          <div className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-1.5">
+            <div className="flex h-6 w-6 items-center justify-center rounded-full bg-gradient-to-br from-brand-400 to-purple-500 text-[10px] font-bold text-white">
+              {session.user.name?.[0]?.toUpperCase() ?? session.user.email?.[0]?.toUpperCase() ?? "U"}
+            </div>
+            <span className="text-xs font-medium text-gray-600">
+              {session.user.name ?? session.user.email}
+            </span>
+          </div>
           <button
             type="button"
             onClick={() => signOut().then(() => router.push("/sign-in"))}
-            className="rounded border border-gray-200 px-2 py-1 text-xs text-gray-500 hover:bg-gray-50"
+            className="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-medium text-gray-500 hover:bg-red-50 hover:text-red-600 hover:border-red-200"
           >
             Sign out
           </button>
@@ -195,7 +264,6 @@ export default function DashboardPage() {
 
       {/* 3-pane workspace */}
       <div className="flex flex-1 overflow-hidden">
-        {/* Left: Document library */}
         <DocumentSidebar
           docs={docs}
           loading={docsLoading}
@@ -208,9 +276,9 @@ export default function DashboardPage() {
           onDelete={removeDoc}
           onRename={renameDoc}
           onUpload={handleUpload}
+          onUploadFiles={handleUploadFiles}
         />
 
-        {/* Center: Chat */}
         <ChatPanel
           conversation={activeConv}
           messages={messages}
@@ -224,7 +292,6 @@ export default function DashboardPage() {
           onDeleteConversation={handleDeleteConversation}
         />
 
-        {/* Right: Source panel */}
         <SourcePanel
           citation={activeCitation}
           onClose={() => setActiveCitation(null)}
