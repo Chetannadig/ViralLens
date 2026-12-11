@@ -11,10 +11,15 @@
     "@docchat/db": "workspace:*",
     "@docchat/llm": "workspace:*",
     "@docchat/prompts": "workspace:*",
+    "@docchat/rag": "workspace:*",
+    "mammoth": "^1.13.1",
+    "pdf-lib": "^1.17.1",
     "pg-boss": "^12.41.0",
-    "pino": "^10.4.0"
+    "pino": "^10.4.0",
+    "turndown": "^7.2.5"
   },
   "devDependencies": {
+    "@types/turndown": "^5.0.6",
     "tsx": "^4.23.15"
   }
 }
