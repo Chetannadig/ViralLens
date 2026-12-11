@@ -143,25 +143,21 @@ export async function searchChunks(userId: string, params: SearchParams) {
     if (topIds.length === 0) return [];
 
     // Fetch full chunk rows for the top IDs
-    const fullRows = await tx.execute<{
-      id: string;
-      version_id: string;
-      document_id: string;
-      ordinal: number;
-      page_start: number;
-      page_end: number;
-      section_path: string | null;
-      kind: "text" | "table";
-      content: string;
-      context: string | null;
-    }>(sql`
-      SELECT id, version_id, document_id, ordinal, page_start, page_end,
-             section_path, kind, content, context
-      FROM chunks
-      WHERE id = ANY(${topIds})
-        AND owner_id = current_setting('app.user_id')::uuid
-        AND searchable = true
-    `);
+    const fullRows = await tx
+      .select({
+        id: chunks.id,
+        version_id: chunks.versionId,
+        document_id: chunks.documentId,
+        ordinal: chunks.ordinal,
+        page_start: chunks.pageStart,
+        page_end: chunks.pageEnd,
+        section_path: chunks.sectionPath,
+        kind: chunks.kind,
+        content: chunks.content,
+        context: chunks.context,
+      })
+      .from(chunks)
+      .where(inArray(chunks.id, topIds));
 
     const rowMap = new Map(
       fullRows.map((r) => [String(r.id), r]),
