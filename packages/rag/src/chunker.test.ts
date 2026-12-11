@@ -60,8 +60,27 @@ Third page content.`;
 
     const result = chunk(md);
     expect(result.length).toBeGreaterThanOrEqual(1);
-    // The first chunk should start at page 1
     expect(result[0]!.pageStart).toBe(1);
+  });
+
+  it('tracks page numbers from <page n="N"> markers (LLM format)', () => {
+    const md = `<page n="1">
+First page content about metals.
+
+<page n="2">
+Second page about chemical properties.
+
+<page n="3">
+Third page about ionic compounds.`;
+
+    const result = chunk(md);
+    expect(result.length).toBeGreaterThanOrEqual(1);
+    expect(result[0]!.pageStart).toBe(1);
+    // Content should NOT include page markers
+    expect(result[0]!.content).not.toContain('<page n="1">');
+    // Later chunks should have correct page numbers
+    const lastChunk = result[result.length - 1]!;
+    expect(lastChunk.pageEnd).toBeGreaterThanOrEqual(2);
   });
 
   it("splits large text into multiple chunks", () => {

@@ -92,5 +92,9 @@ export function useMessages(conversationId: string | null) {
     [conversationId],
   );
 
-  return { messages, loading, sending, send, refresh };
+  const updateMessages = useCallback((msgs: Message[]) => {
+    setMessages(msgs);
+  }, []);
+
+  return { messages, loading, sending, send, refresh, updateMessages, setSending };
 }

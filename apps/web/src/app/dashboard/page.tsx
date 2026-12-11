@@ -42,6 +42,8 @@ export default function DashboardPage() {
     sending,
     send,
     refresh: refreshMsgs,
+    updateMessages,
+    setSending,
   } = useMessages(activeConvId);
 
   const [activeCitation, setActiveCitation] = useState<Citation | null>(null);
@@ -71,16 +73,36 @@ export default function DashboardPage() {
         await refreshConvs();
         return;
       }
+      // New conversation: create, show optimistic user message, send, display response
       const scope =
         selectedDocIds.size > 0 ? Array.from(selectedDocIds) : undefined;
       const conv = await createConv(scope);
       setActiveConvId(conv.id);
-      const { sendMessage } = await import("@/lib/api");
-      await sendMessage(conv.id, content);
+
+      // Show optimistic user message immediately
+      const optimisticUserMsg: import("@/lib/api").Message = {
+        id: "temp-" + Date.now(),
+        conversationId: conv.id,
+        role: "user",
+        content,
+        answerState: null,
+        model: null,
+        createdAt: new Date().toISOString(),
+        citations: [],
+      };
+      updateMessages([optimisticUserMsg]);
+      setSending(true);
+
+      try {
+        const { sendMessage: apiSend } = await import("@/lib/api");
+        const { userMessage, assistantMessage } = await apiSend(conv.id, content);
+        updateMessages([userMessage, assistantMessage]);
+      } finally {
+        setSending(false);
+      }
       await refreshConvs();
-      setTimeout(() => refreshMsgs(), 100);
     },
-    [activeConvId, selectedDocIds, createConv, send, refreshConvs, refreshMsgs],
+    [activeConvId, selectedDocIds, createConv, send, refreshConvs, updateMessages, setSending],
   );
 
   const handleNewChat = useCallback(() => {

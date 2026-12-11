@@ -299,7 +299,7 @@ export function ChatPanel({
               ))}
             </div>
           </div>
-        ) : loading ? (
+        ) : loading && messages.length === 0 ? (
           <div className="space-y-4">
             {[1, 2, 3].map((i) => (
               <div
@@ -308,7 +308,7 @@ export function ChatPanel({
               />
             ))}
           </div>
-        ) : messages.length === 0 ? (
+        ) : messages.length === 0 && !sending ? (
           <div className="flex h-full items-center justify-center">
             <p className="text-sm text-gray-400">
               Type a question below to start

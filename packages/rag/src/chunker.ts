@@ -40,9 +40,9 @@ const OVERLAP_FRACTION = 0.1;
 // Helpers
 // ---------------------------------------------------------------------------
 
-/** Parse `<page N>` markers from markdown and track current page. */
+/** Parse `<page N>` or `<page n="N">` markers from markdown and track current page. */
 function parsePageNumber(line: string): number | null {
-  const match = /^<page\s+(\d+)>$/i.exec(line.trim());
+  const match = /^<page\s+(?:n=")?(\d+)"?\s*\/?>$/i.exec(line.trim());
   return match?.[1] != null ? parseInt(match[1], 10) : null;
 }
 
